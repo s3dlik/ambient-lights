@@ -367,6 +367,40 @@ test('Car page goodbye is sent to 076 on connect and when changed, even with the
 });
 
 
+test('087: Car page shows only the goodbye, sends directions and goodbye on every connect, never door commands', {timeout:2000}, async t => {
+  const saved={on:true,effect:2,color:'#8b00ff',brightness:100,period:15,mapping:[2,0,1,3],reverse:15,enabled:15,goodbye:false,goodbyeTime:5};
+  const app=appHarness(new Map([['al.doorEffects072',JSON.stringify(saved)],['al.doorMappingFixed','true']])); app.buildConnect(); app.buildCar();
+  const card=app.body.querySelector('#view-car').all().find(e=>e.tag==='div' && e.children[0]?.tag==='h2' && e.children[0].textContent.startsWith('Doors'));
+  const hiddenUp=e=>{ for(let x=e;x&&x!==card;x=x.parentNode) if(x.hidden) return true; return false; };
+  const writes=[]; let waiting=null;
+  const until=n=>new Promise(resolve=>{ waiting={n,resolve}; if(writes.length>=n) resolve(); });
+  app.link.gapMs=0;
+  app.link.transport={connected:true,write:async bytes=>{
+    writes.push(String.fromCharCode(...bytes)); if(waiting && writes.length>=waiting.n) waiting.resolve();
+  },disconnect:async()=>{}};
+  t.after(()=>app.link.disconnect());
+  app.state.connected=true;
+  app.link.emit('frame',{payload:'13'+Buffer.from('V6.303229-B60261115-087').toString('hex').toUpperCase()});
+  assert.equal(hiddenUp(card.all().find(e=>e['aria-label']==='Colour 4')),true,'no door colours on 087');
+  const buttons=label=>card.all().filter(e=>e.tag==='button' && e.textContent===label);
+  assert.equal(hiddenUp(buttons('Fast').at(-1)),false,'goodbye controls are visible');
+  assert.match(card.textContent,/Goodbye off: the box leaves the lights entirely to the car/);
+  assert.match(card.textContent,/The door warnings are the car’s own/);
+  const resend=[...app.timers.values()].find(x=>x.ms===500);
+  assert.ok(resend,'087 is always sent its settings on connect, even with the goodbye off');
+  resend.fn();
+  await until(2);
+  assert.deepEqual(writes,doorEffects.goodbyeOnlyCommands({goodbye:false,goodbyeTime:5,reverse:15}).map(p=>`<${p}>`));
+  buttons('ON').at(-1).dispatchEvent(new Event('click'));
+  await until(4);
+  assert.deepEqual(writes.slice(2),doorEffects.goodbyeOnlyCommands({goodbye:true,goodbyeTime:5,reverse:15}).map(p=>`<${p}>`));
+  assert.ok(writes.every(w=>!/^<7ED77201|^<7ED77204|^<7ED77200/.test(w)),'no door-effect commands');
+  app.link.emit('frame',{payload:'072 S 0103000000000144'});
+  assert.match(card.textContent,/Goodbye on and ready/);
+  app.link.emit('frame',{payload:'072 S 0103000000000244'});
+  assert.match(card.textContent,/it ran, the strips stay dark/);
+});
+
 test('demo shows the Doors controls with the 076 note but sends and saves nothing', () => {
   const saved={on:true,effect:2,color:'#ff0000',brightness:80,period:15,mapping:[2,0,1,3],reverse:0,enabled:15,goodbye:false,goodbyeTime:10};
   const app=appHarness(new Map([['al.doorEffects072',JSON.stringify(saved)],['al.doorMappingFixed','true']]));

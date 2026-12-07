@@ -6,7 +6,7 @@ import {
 import { Link, WebBluetoothTransport, DemoTransport, describeError } from './transport.js';
 import { OtaTransfer } from './ota-transfer.js';
 import { DiagnosticLog } from './diagnostics.js';
-import { DOOR_EFFECTS, DOOR_REASONS, DOOR_REFUSALS, isDoorFirmware, hasGoodbye, stepsAsideAfterDrive, savesInBox, needsGoodbyeSignal, goodbyeCommand, snapshotCommand, doorCommand, doorConfiguration, parseDoorReply } from './door-effects.js';
+import { DOOR_EFFECTS, DOOR_REASONS, DOOR_REFUSALS, isDoorFirmware, hasGoodbye, stepsAsideAfterDrive, goodbyeOnly, goodbyeOnlyCommands, savesInBox, needsGoodbyeSignal, goodbyeCommand, snapshotCommand, doorCommand, doorConfiguration, parseDoorReply } from './door-effects.js';
 
 // ---------------------------------------------------------------------------
 // tiny DOM + state helpers
@@ -130,8 +130,11 @@ function doorPrefs() {
 function sendDoorPrefs({ quiet = false } = {}) {
   if (!doorReady()) { if (!quiet && !state.demo) toast('Needs the custom door firmware 261115-080'); return false; }
   const prefs = doorPrefs();
-  const commands = prefs.on ? doorConfiguration({ ...prefs, effect: prefs.effect < doorEffectCount() ? prefs.effect : 0 }) : [doorCommand(0)];
-  if (hasGoodbye(state.version.software)) commands.push(goodbyeCommand(prefs.goodbye === true, prefs.goodbyeTime, prefs.goodbyeSignal));
+  const software = state.version.software;
+  // 087+: goodbye only (no door commands); older builds: door configuration, then the goodbye where it exists
+  const commands = goodbyeOnly(software) ? goodbyeOnlyCommands(prefs)
+    : prefs.on ? doorConfiguration({ ...prefs, effect: prefs.effect < doorEffectCount() ? prefs.effect : 0 }) : [doorCommand(0)];
+  if (hasGoodbye(software) && !goodbyeOnly(software)) commands.push(goodbyeCommand(prefs.goodbye === true, prefs.goodbyeTime, prefs.goodbyeSignal));
   for (const command of commands) if (!send(command)) return false;
   return true;
 }
@@ -457,7 +460,8 @@ link.addEventListener('frame', (e) => {
     const verified = isDoorFirmware(f.software);
     set({ doorFx: { ...state.doorFx, verifiedConnection: verified } });
     // the box forgets door settings on every restart: re-send the saved ones
-    if (verified && (doorPrefs().on || doorPrefs().goodbye)) setTimeout(() => sendDoorPrefs({ quiet: true }), 500);
+    // 087+ always gets its goodbye state and strip directions, so the box matches the phone
+    if (verified && (goodbyeOnly(f.software) || doorPrefs().on || doorPrefs().goodbye)) setTimeout(() => sendDoorPrefs({ quiet: true }), 500);
   }
   if (doorReply) {
     const replies = { ...state.doorFx.replies, [doorReply.kind]: doorReply.values };
@@ -945,7 +949,7 @@ function doorLightCard() {
   const status = h('p', { class: 'hint' });
   const effectSeg = seg(DOOR_EFFECTS.map((label, i) => [i, label]), () => doorPrefs().effect, (effect) => setDoorPrefs({ effect }), { cols: 3 });
   const picker = h('input', { type: 'color', class: 'input', style: { height: '44px', padding: '4px' }, 'aria-label': 'Any door colour', onchange: () => setDoorPrefs({ color: picker.value.toLowerCase() }) });
-  const body = h('div', {},
+  const doorBody = h('div', {},
     h('div', { class: 'toggle-line' },
       h('div', {}, h('div', {}, 'Custom open-door light'), h('div', { class: 'hint', style: { margin: '2px 0 0' } }, 'Replaces the normal door warning while a door is open')),
       seg([[true, 'ON'], [false, 'OFF']], () => doorPrefs().on, (on) => setDoorPrefs({ on }))),
@@ -958,13 +962,15 @@ function doorLightCard() {
     seg([[5, 'Fast'], [15, 'Normal'], [30, 'Slow']], () => doorPrefs().period, (period) => setDoorPrefs({ period })),
     slider('Brightness', 1, 10, () => Math.max(1, Math.round(doorPrefs().brightness / 10)), (x) => setDoorPrefs({ brightness: x * 10 }, { debounce: true })),
     h('p', { class: 'hint' }, 'From firmware 261115-077 the box keeps these settings when the car is locked, and the door colour also works before you start the car (from 078 also during the welcome and after the lights go off). The phone keeps a copy and sends it again when you connect. Which strip belongs to which door can be changed under Device › Custom door effects (advanced).'));
+  const body = h('div', {}, doorBody);
+  const goodbyeHint = h('p', { class: 'hint' });
   const goodbyeBody = h('div', {},
     h('div', { class: 'toggle-line' },
       h('div', {}, h('div', {}, 'Goodbye animation'), h('div', { class: 'hint', style: { margin: '2px 0 0' } }, 'When you switch the engine off: rear strips shrink toward the front, then the front strips, then the dash fades (078)')),
       seg([[true, 'ON'], [false, 'OFF']], () => doorPrefs().goodbye, (goodbye) => setDoorPrefs({ goodbye }))),
     h('h3', {}, 'Goodbye speed'),
     seg([[5, 'Fast'], [10, 'Normal'], [20, 'Slow']], () => doorPrefs().goodbyeTime, (goodbyeTime) => setDoorPrefs({ goodbyeTime })),
-    h('p', { class: 'hint' }, 'Only runs if the lights were on. Afterwards the strips stay dark until you start the engine again; an opened door shows your door colour (079). If a strip shrinks toward the back, tick "reverse" for it under Device › Custom door effects (advanced).'));
+    goodbyeHint);
   const goodbyeMissing = h('p', { class: 'hint' }, 'Goodbye animation: needs firmware 261115-080.');
   const goodbyeSignalHint = h('p', { class: 'hint' }, 'The car reports the ignition as on until a door opens, so the goodbye needs an engine-off signal. Set it once under Device › Custom door effects (advanced) › Goodbye trigger.');
   body.append(h('h3', {}, 'Goodbye'), goodbyeBody, goodbyeSignalHint, goodbyeMissing);
@@ -974,6 +980,11 @@ function doorLightCard() {
     const supported = state.doorFx.verifiedConnection && isDoorFirmware(state.version.software);
     // the demo shows every control (nothing is sent or saved there)
     body.hidden = !supported && !state.demo;
+    const onlyGoodbye = goodbyeOnly(state.version.software) && !state.demo;
+    doorBody.hidden = onlyGoodbye;
+    goodbyeHint.textContent = onlyGoodbye
+      ? 'Runs when you switch the engine off with all doors closed and the lights on. Afterwards the strips stay dark until you start the engine again or lock the car. Opening a door during the goodbye doesn’t stop it. The door warnings are the car’s own (this firmware has no door colours). If a strip shrinks toward the back, tick “Reverse animation direction” for it under Device › Custom door effects (advanced).'
+      : 'Only runs if the lights were on. Afterwards the strips stay dark until you start the engine again; an opened door shows your door colour (079). If a strip shrinks toward the back, tick "reverse" for it under Device › Custom door effects (advanced).';
     goodbyeBody.hidden = !hasGoodbye(state.version.software) && !state.demo;
     goodbyeMissing.hidden = hasGoodbye(state.version.software);
     goodbyeMissing.textContent = stepsAsideAfterDrive(state.version.software)
@@ -984,6 +995,11 @@ function doorLightCard() {
     const s = state.doorFx.replies.S;
     status.textContent = state.demo && !supported ? 'Demo: these controls need the custom door firmware 261115-080 on the real box. Nothing is sent or saved here.'
       : !supported ? 'Needs the custom door firmware 261115-080 (Device › Firmware update).'
+      : onlyGoodbye ? (!prefs.goodbye ? 'Goodbye off: the box leaves the lights entirely to the car.'
+        : !s || s.length < 8 ? 'Goodbye on: settings sent.'
+          : s[6] === 2 ? 'Goodbye on: it ran, the strips stay dark until the engine runs again.'
+            : s[6] === 1 ? 'Goodbye on and ready: it runs when you switch the engine off with the doors closed.'
+              : 'Goodbye on: it gets ready once the engine runs with the lights on.')
       : !prefs.on ? 'Off: doors show the normal warning.'
         : !s ? 'On: settings sent.'
           : s[4] === 1 ? 'On: a door effect is showing now.'
@@ -1281,7 +1297,7 @@ function buildDoorEffects() {
       : s ? `Last read: ${s[0] ? 'Enabled' : 'Disabled'} · ignition value ${s[1]} · door bits ${s[2].toString(16).toUpperCase()} · active channels ${s[3].toString(16).toUpperCase()} · ${DOOR_REASONS[s[4]] || 'Unknown state'}`
         + (s.length >= 8 ? ` · light state ${s[5].toString(16).toUpperCase()} · ${stepsAsideAfterDrive(state.version.software)
           ? `drive ${['engine not run yet', 'engine running', 'switched off, car in control'][s[6]] ?? s[6]}`
-          : `goodbye ${['idle', 'armed', 'running'][s[6]] ?? s[6]}`} · ${stepsAsideAfterDrive(state.version.software) ? 'frames queued' : 'queue attempts'} ${s[7]}` : '')
+          : `goodbye ${['idle', 'armed', 'running'][s[6]] ?? s[6]}`} · ${stepsAsideAfterDrive(state.version.software) ? 'frames queued' : goodbyeOnly(state.version.software) ? 'goodbye frames' : 'queue attempts'} ${s[7]}` : '')
         : 'Read status to check the controller.';
     if (supported && x) status.textContent += ` · Last refusal: ${DOOR_REFUSALS[x[0]] || `code ${x[0]}`}`;
   });

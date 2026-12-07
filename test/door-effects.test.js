@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { doorCommand, doorConfiguration, parseDoorReply, isDoorFirmware, goodbyeCommand, hasGoodbye, snapshotCommand, savesInBox, needsGoodbyeSignal } from '../js/door-effects.js';
+import { doorCommand, doorConfiguration, parseDoorReply, isDoorFirmware, goodbyeCommand, hasGoodbye, snapshotCommand, savesInBox, needsGoodbyeSignal, stepsAsideAfterDrive, goodbyeOnly, goodbyeOnlyCommands } from '../js/door-effects.js';
 import { BLOCKED_PREFIXES } from '../js/protocol.js';
 
 test('072 commands are exact ten-byte frames with XOR checksum and stay outside OTA opcodes', () => {
@@ -51,6 +51,20 @@ test('goodbye command is op 5 with on/off and 100 ms stage time, only on 076', (
   assert.equal(hasGoodbye('261115-084'),true);
   for (const v of ['261115-085','261115-086']) { assert.equal(hasGoodbye(v),false); assert.equal(isDoorFirmware(v),true); assert.equal(savesInBox(v),true); }
   for (const v of ['261115-075','261115-072','']) assert.equal(hasGoodbye(v),false);
+});
+
+test('087 onwards: goodbye only, sent as reverse mask (op 3) plus goodbye (op 5)', () => {
+  for (const v of ['261115-087','261115-088']) {
+    assert.equal(hasGoodbye(v),true); assert.equal(goodbyeOnly(v),true); assert.equal(stepsAsideAfterDrive(v),false); assert.equal(isDoorFirmware(v),true);
+  }
+  for (const v of ['261115-085','261115-086']) { assert.equal(stepsAsideAfterDrive(v),true); assert.equal(goodbyeOnly(v),false); }
+  for (const v of ['261115-084','261115-076','V6.30','']) assert.equal(goodbyeOnly(v),false);
+  assert.deepEqual(goodbyeOnlyCommands({goodbye:true,goodbyeTime:10,reverse:15}),['7ED77203000F0F050078',doorCommand(5,[1,10])]);
+  assert.deepEqual(goodbyeOnlyCommands({goodbye:false,goodbyeTime:5,reverse:0}),[doorCommand(3,[0,0,15,5]),doorCommand(5,[0,5])]);
+  assert.throws(()=>goodbyeOnlyCommands({goodbye:true,goodbyeTime:10,reverse:16}));
+  assert.throws(()=>goodbyeOnlyCommands({goodbye:true,goodbyeTime:2,reverse:0}));
+  // 087 status: on, ignition, doors, 00, reason, light, goodbye state, goodbye frames
+  assert.deepEqual(parseDoorReply('<072 S 0101050004030000>'),{kind:'S',values:[1,1,5,0,4,3,0,0]});
 });
 
 test('077 goodbye signal, car-state snapshot and D replies', () => {

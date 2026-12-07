@@ -10,10 +10,20 @@ const customBuild = software => {
 };
 /** Door-effects protocol: 072 (compact) and 074 onwards (stream mode). 071 and 073 do not speak it. */
 export const isDoorFirmware = software => { const n = customBuild(software); return n === 72 || n >= 74; };
-/** Goodbye when the engine stops (op 5): 076 to 084. 085 removed it. */
-export const hasGoodbye = software => { const n = customBuild(software); return n >= 76 && n < 85; };
-/** 085 onwards: no goodbye; after the engine stops the car controls the strips until it runs again. */
-export const stepsAsideAfterDrive = software => customBuild(software) >= 85;
+/** Goodbye when the engine stops (op 5): 076 to 084, removed in 085/086, back (alone) from 087. */
+export const hasGoodbye = software => { const n = customBuild(software); return (n >= 76 && n < 85) || n >= 87; };
+/** 085 and 086: no goodbye; after the engine stops the car controls the strips until it runs again. */
+export const stepsAsideAfterDrive = software => { const n = customBuild(software); return n >= 85 && n < 87; };
+/**
+ * 087 onwards: goodbye only. The box never touches door packets (the car's own door warning stays);
+ * it understands op 3 (only the reverse mask, byte b) and op 5. op 0, 1 and 4 are accepted and ignored.
+ */
+export const goodbyeOnly = software => customBuild(software) >= 87;
+/** Everything a goodbye-only box needs: the strip directions, then goodbye on/off and speed. */
+export function goodbyeOnlyCommands({ goodbye, goodbyeTime, reverse }) {
+  byte(reverse, 15);
+  return [doorCommand(3, [0, reverse, 15, 5]), goodbyeCommand(goodbye === true, goodbyeTime)];
+}
 /** 077 onwards: settings saved in the box (and only Solid/Blink/Pulse fit). */
 export const savesInBox = software => customBuild(software) >= 77;
 /** 077 only: car-signal snapshot (op 6) and a settable goodbye trigger. 078 has the RPM rule built in. */
