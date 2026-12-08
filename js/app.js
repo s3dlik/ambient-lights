@@ -6,7 +6,7 @@ import {
 import { Link, WebBluetoothTransport, DemoTransport, describeError } from './transport.js';
 import { OtaTransfer } from './ota-transfer.js';
 import { DiagnosticLog } from './diagnostics.js';
-import { DOOR_EFFECTS, DOOR_REASONS, DOOR_REFUSALS, isDoorFirmware, hasGoodbye, stepsAsideAfterDrive, goodbyeOnly, goodbyeOnlyCommands, savesInBox, needsGoodbyeSignal, goodbyeCommand, snapshotCommand, doorCommand, doorConfiguration, parseDoorReply } from './door-effects.js';
+import { DOOR_EFFECTS, DOOR_REASONS, DOOR_REFUSALS, isDoorFirmware, hasGoodbye, stepsAsideAfterDrive, goodbyeOnly, goodbyeOnlyCommands, hasDashRetract, DASH_STYLES, savesInBox, needsGoodbyeSignal, goodbyeCommand, snapshotCommand, doorCommand, doorConfiguration, parseDoorReply } from './door-effects.js';
 
 // ---------------------------------------------------------------------------
 // tiny DOM + state helpers
@@ -120,11 +120,11 @@ function send(payload, key) {
 // them every time it connects to a box running the door firmware.
 // ---------------------------------------------------------------------------
 
-const DOOR_DEFAULTS = { on: false, effect: 0, color: '#00ff80', brightness: 60, period: 15, mapping: DOOR_MAPPING, reverse: 0, enabled: 15, goodbye: false, goodbyeTime: 10, goodbyeSignal: [0, 0, 0] };
+const DOOR_DEFAULTS = { on: false, effect: 0, color: '#00ff80', brightness: 60, period: 15, mapping: DOOR_MAPPING, reverse: 0, enabled: 15, goodbye: false, goodbyeTime: 10, goodbyeSignal: [0, 0, 0], dashStyle: 0 };
 const doorReady = () => state.connected && state.doorFx.verifiedConnection && isDoorFirmware(state.version.software) && !link.otaLock;
 function doorPrefs() {
   const prefs = { ...DOOR_DEFAULTS, ...state.doorFx.preferences };
-  try { doorConfiguration(prefs); goodbyeCommand(true, prefs.goodbyeTime, prefs.goodbyeSignal); return prefs; } catch { return { ...DOOR_DEFAULTS, on: prefs.on === true, goodbye: prefs.goodbye === true }; }
+  try { doorConfiguration(prefs); goodbyeCommand(true, prefs.goodbyeTime, prefs.goodbyeSignal); goodbyeOnlyCommands(prefs); return prefs; } catch { return { ...DOOR_DEFAULTS, on: prefs.on === true, goodbye: prefs.goodbye === true }; }
 }
 /** Send the saved door settings: the full configuration when on, Disable when off. */
 function sendDoorPrefs({ quiet = false } = {}) {
@@ -142,7 +142,7 @@ let doorTimer = null;
 /** Save door settings on the phone; send them when the effect is on (or was just switched). */
 function setDoorPrefs(patch, { debounce = false } = {}) {
   const prefs = { ...doorPrefs(), ...patch };
-  doorConfiguration(prefs); goodbyeCommand(true, prefs.goodbyeTime, prefs.goodbyeSignal); // throw on invalid values
+  doorConfiguration(prefs); goodbyeCommand(true, prefs.goodbyeTime, prefs.goodbyeSignal); goodbyeOnlyCommands(prefs); // throw on invalid values
   if (!state.demo) store.set('doorEffects072', prefs);
   set({ doorFx: { ...state.doorFx, preferences: prefs } });
   if (!prefs.on && !prefs.goodbye && !('on' in patch) && !('goodbye' in patch)) return;
@@ -964,12 +964,17 @@ function doorLightCard() {
     h('p', { class: 'hint' }, 'From firmware 261115-077 the box keeps these settings when the car is locked, and the door colour also works before you start the car (from 078 also during the welcome and after the lights go off). The phone keeps a copy and sends it again when you connect. Which strip belongs to which door can be changed under Device › Custom door effects (advanced).'));
   const body = h('div', {}, doorBody);
   const goodbyeHint = h('p', { class: 'hint' });
+  const goodbyeSubtitle = h('div', { class: 'hint', style: { margin: '2px 0 0' } });
+  const dashBlock = h('div', {},
+    h('h3', {}, 'Dash direction'),
+    seg(DASH_STYLES.map((label, i) => [i, label]), () => doorPrefs().dashStyle, (dashStyle) => setDoorPrefs({ dashStyle }), { cols: 3 }));
   const goodbyeBody = h('div', {},
     h('div', { class: 'toggle-line' },
-      h('div', {}, h('div', {}, 'Goodbye animation'), h('div', { class: 'hint', style: { margin: '2px 0 0' } }, 'When you switch the engine off: rear strips shrink toward the front, then the front strips, then the dash fades (078)')),
+      h('div', {}, h('div', {}, 'Goodbye animation'), goodbyeSubtitle),
       seg([[true, 'ON'], [false, 'OFF']], () => doorPrefs().goodbye, (goodbye) => setDoorPrefs({ goodbye }))),
     h('h3', {}, 'Goodbye speed'),
     seg([[5, 'Fast'], [10, 'Normal'], [20, 'Slow']], () => doorPrefs().goodbyeTime, (goodbyeTime) => setDoorPrefs({ goodbyeTime })),
+    dashBlock,
     goodbyeHint);
   const goodbyeMissing = h('p', { class: 'hint' }, 'Goodbye animation: needs firmware 261115-080.');
   const goodbyeSignalHint = h('p', { class: 'hint' }, 'The car reports the ignition as on until a door opens, so the goodbye needs an engine-off signal. Set it once under Device › Custom door effects (advanced) › Goodbye trigger.');
@@ -986,6 +991,11 @@ function doorLightCard() {
       ? 'Runs when you switch the engine off with all doors closed and the lights on. Afterwards the strips stay dark until you start the engine again or lock the car. Opening a door during the goodbye doesn’t stop it. The door warnings are the car’s own (this firmware has no door colours). If a strip shrinks toward the back, tick “Reverse animation direction” for it under Device › Custom door effects (advanced).'
       : 'Only runs if the lights were on. Afterwards the strips stay dark until you start the engine again; an opened door shows your door colour (079). If a strip shrinks toward the back, tick "reverse" for it under Device › Custom door effects (advanced).';
     goodbyeBody.hidden = !hasGoodbye(state.version.software) && !state.demo;
+    const dashRetract = hasDashRetract(state.version.software) || state.demo;
+    dashBlock.hidden = !dashRetract;
+    goodbyeSubtitle.textContent = dashRetract
+      ? 'When you switch the engine off: rear strips shrink, then the front strips, then the dash switches off like your welcome in reverse (088)'
+      : 'When you switch the engine off: rear strips shrink toward the front, then the front strips, then the dash fades (078)';
     goodbyeMissing.hidden = hasGoodbye(state.version.software);
     goodbyeMissing.textContent = stepsAsideAfterDrive(state.version.software)
       ? 'No goodbye from 261115-085: once you switch the engine off, the car controls the strips. Door colours come back when the engine runs again, or after you lock and unlock.'

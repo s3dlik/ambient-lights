@@ -401,6 +401,35 @@ test('087: Car page shows only the goodbye, sends directions and goodbye on ever
   assert.match(card.textContent,/it ran, the strips stay dark/);
 });
 
+test('088: dash direction is shown and sent in the reverse byte', {timeout:2000}, async t => {
+  const saved={on:false,effect:0,color:'#8b00ff',brightness:100,period:15,mapping:[2,0,1,3],reverse:0,enabled:15,goodbye:true,goodbyeTime:10};
+  const app=appHarness(new Map([['al.doorEffects072',JSON.stringify(saved)],['al.doorMappingFixed','true']])); app.buildConnect(); app.buildCar();
+  const card=app.body.querySelector('#view-car').all().find(e=>e.tag==='div' && e.children[0]?.tag==='h2' && e.children[0].textContent.startsWith('Doors'));
+  const hiddenUp=e=>{ for(let x=e;x&&x!==card;x=x.parentNode) if(x.hidden) return true; return false; };
+  const writes=[]; let waiting=null;
+  const until=n=>new Promise(resolve=>{ waiting={n,resolve}; if(writes.length>=n) resolve(); });
+  app.link.gapMs=0;
+  app.link.transport={connected:true,write:async bytes=>{
+    writes.push(String.fromCharCode(...bytes)); if(waiting && writes.length>=waiting.n) waiting.resolve();
+  },disconnect:async()=>{}};
+  t.after(()=>app.link.disconnect());
+  app.state.connected=true;
+  app.link.emit('frame',{payload:'13'+Buffer.from('V6.303229-B60261115-087').toString('hex').toUpperCase()});
+  const ends=()=>card.all().find(e=>e.tag==='button' && e.textContent==='Ends to middle');
+  assert.equal(hiddenUp(ends()),true,'087 has no dash direction');
+  app.link.emit('frame',{payload:'13'+Buffer.from('V6.303229-B60261115-088').toString('hex').toUpperCase()});
+  assert.equal(hiddenUp(ends()),false);
+  assert.match(card.textContent,/like your welcome in reverse/);
+  [...app.timers.values()].filter(x=>x.ms===500).at(-1).fn();
+  await until(2);
+  assert.deepEqual(writes.slice(-2),doorEffects.goodbyeOnlyCommands({goodbye:true,goodbyeTime:10,reverse:0,dashStyle:0}).map(p=>`<${p}>`));
+  const before=writes.length;
+  ends().dispatchEvent(new Event('click'));
+  await until(before+2);
+  assert.deepEqual(writes.slice(before),doorEffects.goodbyeOnlyCommands({goodbye:true,goodbyeTime:10,reverse:0,dashStyle:2}).map(p=>`<${p}>`));
+  assert.equal(JSON.parse(app.storage.get('al.doorEffects072')).dashStyle,2);
+});
+
 test('demo shows the Doors controls with the 076 note but sends and saves nothing', () => {
   const saved={on:true,effect:2,color:'#ff0000',brightness:80,period:15,mapping:[2,0,1,3],reverse:0,enabled:15,goodbye:false,goodbyeTime:10};
   const app=appHarness(new Map([['al.doorEffects072',JSON.stringify(saved)],['al.doorMappingFixed','true']]));

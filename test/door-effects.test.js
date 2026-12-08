@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { doorCommand, doorConfiguration, parseDoorReply, isDoorFirmware, goodbyeCommand, hasGoodbye, snapshotCommand, savesInBox, needsGoodbyeSignal, stepsAsideAfterDrive, goodbyeOnly, goodbyeOnlyCommands } from '../js/door-effects.js';
+import { doorCommand, doorConfiguration, parseDoorReply, isDoorFirmware, goodbyeCommand, hasGoodbye, snapshotCommand, savesInBox, needsGoodbyeSignal, stepsAsideAfterDrive, goodbyeOnly, goodbyeOnlyCommands, hasDashRetract } from '../js/door-effects.js';
 import { BLOCKED_PREFIXES } from '../js/protocol.js';
 
 test('072 commands are exact ten-byte frames with XOR checksum and stay outside OTA opcodes', () => {
@@ -63,6 +63,11 @@ test('087 onwards: goodbye only, sent as reverse mask (op 3) plus goodbye (op 5)
   assert.deepEqual(goodbyeOnlyCommands({goodbye:false,goodbyeTime:5,reverse:0}),[doorCommand(3,[0,0,15,5]),doorCommand(5,[0,5])]);
   assert.throws(()=>goodbyeOnlyCommands({goodbye:true,goodbyeTime:10,reverse:16}));
   assert.throws(()=>goodbyeOnlyCommands({goodbye:true,goodbyeTime:2,reverse:0}));
+  // 088: dash direction in bits 4..5 of the reverse byte
+  assert.equal(hasDashRetract('261115-087'),false); assert.equal(hasDashRetract('261115-088'),true);
+  assert.deepEqual(goodbyeOnlyCommands({goodbye:true,goodbyeTime:10,reverse:0,dashStyle:2}),[doorCommand(3,[0,0x20,15,5]),doorCommand(5,[1,10])]);
+  assert.deepEqual(goodbyeOnlyCommands({goodbye:true,goodbyeTime:10,reverse:9,dashStyle:1}),[doorCommand(3,[0,0x19,15,5]),doorCommand(5,[1,10])]);
+  assert.throws(()=>goodbyeOnlyCommands({goodbye:true,goodbyeTime:10,reverse:0,dashStyle:3}));
   // 087 status: on, ignition, doors, 00, reason, light, goodbye state, goodbye frames
   assert.deepEqual(parseDoorReply('<072 S 0101050004030000>'),{kind:'S',values:[1,1,5,0,4,3,0,0]});
 });
