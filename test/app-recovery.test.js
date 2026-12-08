@@ -430,6 +430,34 @@ test('088: dash direction is shown and sent in the reverse byte', {timeout:2000}
   assert.equal(JSON.parse(app.storage.get('al.doorEffects072')).dashStyle,2);
 });
 
+test('090: Test goodbye sends op 6 and explains a refusal', {timeout:2000}, async t => {
+  const saved={on:false,effect:0,color:'#8b00ff',brightness:100,period:15,mapping:[2,0,1,3],reverse:0,enabled:15,goodbye:true,goodbyeTime:10};
+  const app=appHarness(new Map([['al.doorEffects072',JSON.stringify(saved)],['al.doorMappingFixed','true']])); app.buildConnect(); app.buildCar();
+  const card=app.body.querySelector('#view-car').all().find(e=>e.tag==='div' && e.children[0]?.tag==='h2' && e.children[0].textContent.startsWith('Doors'));
+  const hiddenUp=e=>{ for(let x=e;x&&x!==card;x=x.parentNode) if(x.hidden) return true; return false; };
+  const writes=[];
+  app.link.gapMs=0;
+  app.link.transport={connected:true,write:async bytes=>{ writes.push(String.fromCharCode(...bytes)); },disconnect:async()=>{}};
+  t.after(()=>app.link.disconnect());
+  app.state.connected=true;
+  const btn=label=>card.all().find(e=>e.tag==='button' && e.textContent===label);
+  app.link.emit('frame',{payload:'13'+Buffer.from('V6.303229-B60261115-089').toString('hex').toUpperCase()});
+  assert.equal(hiddenUp(btn('Test goodbye')),true,'089 has no test');
+  app.link.emit('frame',{payload:'13'+Buffer.from('V6.303229-B60261115-090').toString('hex').toUpperCase()});
+  assert.equal(hiddenUp(btn('Test goodbye')),false);
+  const before=writes.length;
+  btn('Test goodbye').dispatchEvent(new Event('click'));
+  await new Promise(r=>setTimeout(r,20));
+  assert.deepEqual(writes.slice(before),[`<${doorEffects.goodbyeTestCommand(true)}>`]);
+  app.link.emit('frame',{payload:'072 S 0103010000000000'});   // a door is open: refused
+  assert.match(card.textContent,/close all doors/);
+  app.link.emit('frame',{payload:'072 S 0103000000000201'});
+  assert.match(card.textContent,/Goodbye test running/);
+  btn('Stop test').dispatchEvent(new Event('click'));
+  await new Promise(r=>setTimeout(r,20));
+  assert.equal(writes.at(-1),`<${doorEffects.goodbyeTestCommand(false)}>`);
+});
+
 test('demo shows the Doors controls with the 076 note but sends and saves nothing', () => {
   const saved={on:true,effect:2,color:'#ff0000',brightness:80,period:15,mapping:[2,0,1,3],reverse:0,enabled:15,goodbye:false,goodbyeTime:10};
   const app=appHarness(new Map([['al.doorEffects072',JSON.stringify(saved)],['al.doorMappingFixed','true']]));

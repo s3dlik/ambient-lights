@@ -6,7 +6,7 @@ import {
 import { Link, WebBluetoothTransport, DemoTransport, describeError } from './transport.js';
 import { OtaTransfer } from './ota-transfer.js';
 import { DiagnosticLog } from './diagnostics.js';
-import { DOOR_EFFECTS, DOOR_REASONS, DOOR_REFUSALS, isDoorFirmware, hasGoodbye, stepsAsideAfterDrive, goodbyeOnly, goodbyeOnlyCommands, hasDashRetract, DASH_STYLES, savesInBox, needsGoodbyeSignal, goodbyeCommand, snapshotCommand, doorCommand, doorConfiguration, parseDoorReply } from './door-effects.js';
+import { DOOR_EFFECTS, DOOR_REASONS, DOOR_REFUSALS, isDoorFirmware, hasGoodbye, stepsAsideAfterDrive, goodbyeOnly, goodbyeOnlyCommands, hasDashRetract, DASH_STYLES, hasGoodbyeTest, goodbyeTestCommand, savesInBox, needsGoodbyeSignal, goodbyeCommand, snapshotCommand, doorCommand, doorConfiguration, parseDoorReply } from './door-effects.js';
 
 // ---------------------------------------------------------------------------
 // tiny DOM + state helpers
@@ -968,6 +968,22 @@ function doorLightCard() {
   const dashBlock = h('div', {},
     h('h3', {}, 'Dash direction'),
     seg(DASH_STYLES.map((label, i) => [i, label]), () => doorPrefs().dashStyle, (dashStyle) => setDoorPrefs({ dashStyle }), { cols: 3 }));
+  // 090+: run the goodbye from the app (no need to start and stop the engine to try a direction)
+  let testAsked = false;
+  const testResult = h('p', { class: 'hint' });
+  const runTest = (start) => {
+    if (state.demo) { toast('Demo: nothing is sent'); return; }
+    if (!doorReady()) { toast('Needs the custom door firmware 261115-090'); return; }
+    testAsked = start;
+    if (send(goodbyeTestCommand(start))) set({ doorFx: { ...state.doorFx } });
+  };
+  const testBlock = h('div', {},
+    h('h3', {}, 'Try the goodbye'),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn small', type: 'button', onclick: () => runTest(true) }, 'Test goodbye'),
+      h('button', { class: 'btn small', type: 'button', onclick: () => runTest(false) }, 'Stop test')),
+    testResult,
+    h('p', { class: 'hint' }, 'Runs the goodbye now, as if you had just switched the engine off: needs the lights on (ignition on, or right after unlocking), the engine off and all doors closed. Change the dash direction or speed and test again. Stop test gives the lights back to the box; starting the engine does too.'));
   const goodbyeBody = h('div', {},
     h('div', { class: 'toggle-line' },
       h('div', {}, h('div', {}, 'Goodbye animation'), goodbyeSubtitle),
@@ -975,6 +991,7 @@ function doorLightCard() {
     h('h3', {}, 'Goodbye speed'),
     seg([[5, 'Fast'], [10, 'Normal'], [20, 'Slow']], () => doorPrefs().goodbyeTime, (goodbyeTime) => setDoorPrefs({ goodbyeTime })),
     dashBlock,
+    testBlock,
     goodbyeHint);
   const goodbyeMissing = h('p', { class: 'hint' }, 'Goodbye animation: needs firmware 261115-080.');
   const goodbyeSignalHint = h('p', { class: 'hint' }, 'The car reports the ignition as on until a door opens, so the goodbye needs an engine-off signal. Set it once under Device › Custom door effects (advanced) › Goodbye trigger.');
@@ -993,8 +1010,19 @@ function doorLightCard() {
     goodbyeBody.hidden = !hasGoodbye(state.version.software) && !state.demo;
     const dashRetract = hasDashRetract(state.version.software) || state.demo;
     dashBlock.hidden = !dashRetract;
+    testBlock.hidden = !hasGoodbyeTest(state.version.software) && !state.demo;
+    const t = state.doorFx.replies.S;
+    testResult.hidden = !testAsked || !t || t.length < 8;
+    if (!testResult.hidden) {
+      testResult.textContent = t[6] === 2 ? 'Goodbye test running. Press Stop test to get the lights back.'
+        : !t[0] ? 'Not started: switch the goodbye ON first.'
+          : t[2] ? 'Not started: close all doors.'
+            : t[4] === 2 ? 'Not started: the box’s lights are switched off in the car settings.'
+              : t[4] === 4 ? 'Not started: the lights must be on (switch the ignition on, or unlock and wait for the welcome to finish).'
+                : 'Not started: switch the engine off first.';
+    }
     goodbyeSubtitle.textContent = dashRetract
-      ? 'When you switch the engine off: rear strips shrink, then the front strips, then the dash switches off like your welcome in reverse (088)'
+      ? 'When you switch the engine off: rear strips shrink, then the front strips, then the dash switches off like your welcome in reverse'
       : 'When you switch the engine off: rear strips shrink toward the front, then the front strips, then the dash fades (078)';
     goodbyeMissing.hidden = hasGoodbye(state.version.software);
     goodbyeMissing.textContent = stepsAsideAfterDrive(state.version.software)

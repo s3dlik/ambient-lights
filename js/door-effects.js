@@ -21,8 +21,11 @@ export const stepsAsideAfterDrive = software => { const n = customBuild(software
 export const goodbyeOnly = software => customBuild(software) >= 87;
 /** 088 onwards: the dash retracts like the reversed Center welcome; its direction is bits 4..5 of op 3 b. */
 export const hasDashRetract = software => customBuild(software) >= 88;
-/** Dash directions (088): 0 reverse of the welcome (outer end first), 1 the other way, 2 both ends to the middle. */
+/** Dash directions (088+; 089 covers both wired outputs as one line): 0 reverse of the welcome (outer ends first), 1 from the welcome's start outward, 2 both ends of the whole dash to its middle. */
 export const DASH_STYLES = ['Reverse of welcome', 'Other way', 'Ends to middle'];
+/** 090 onwards: op 6 a=1 runs the goodbye now (lights on, engine off, doors closed), a=0 ends it. Nothing is saved. */
+export const hasGoodbyeTest = software => customBuild(software) >= 90;
+export const goodbyeTestCommand = start => doorCommand(6, [start ? 1 : 0]);
 /** Everything a goodbye-only box needs: the strip directions, then goodbye on/off and speed. */
 export function goodbyeOnlyCommands({ goodbye, goodbyeTime, reverse, dashStyle = 0 }) {
   byte(reverse, 15); byte(dashStyle, 2);
